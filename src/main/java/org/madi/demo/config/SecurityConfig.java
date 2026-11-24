@@ -75,6 +75,8 @@ public class SecurityConfig {
                                                 "/login",
                                                 "/api/users/register",
                                                 "/api/users/login",
+                                                "/api/chaos/**", // тестовый эндпоинт для
+                                                // демонстрации SLI/SLO
                                                 "/index",
                                                 "/static/**",
                                                 "/images/**",
@@ -109,7 +111,13 @@ public class SecurityConfig {
                                 csrf.csrfTokenRepository(
                                                 CookieCsrfTokenRepository.withHttpOnlyFalse())
                                         .ignoringRequestMatchers(
-                                                "/ws/**") // Разрешить WebSocket без CSRF
+                                                "/ws/**", // Разрешить WebSocket без CSRF
+                                                // публичные REST-эндпоинты для программных клиентов (пробер):
+                                                // CookieCsrfTokenRepository в SS6 не принимает raw-токен в заголовке
+                                                "/api/users/login",
+                                                "/api/users/register",
+                                                "/api/chaos/**") // тестовый эндпоинт для
+                        // демонстрации SLI/SLO
                         )
                 .exceptionHandling(
                         ex ->

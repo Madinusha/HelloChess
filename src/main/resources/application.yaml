@@ -50,6 +50,12 @@ management:
   metrics:
     tags:
       application: ${spring.application.name}
+    distribution:
+      # гистограммы для http_server_requests_seconds — нужны для SLI по latency (бакет le="0.5")
+      percentiles-histogram:
+        http.server.requests: true
+      slo:
+        http.server.requests: 100ms,250ms,500ms,1s,2s,5s
   endpoint:
     health:
       probes:

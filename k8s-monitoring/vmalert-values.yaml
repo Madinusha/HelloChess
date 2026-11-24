@@ -1,0 +1,44 @@
+# vmalert: постоянный подсчёт SLI (recording rules из sli-rules.yaml)
+# и алерты на нарушения SLO / выгорание error budget.
+# Результаты пишутся в vm-single, поэтому графики SLI доступны в vmui.
+#
+# Установка:
+#   kubectl apply -f k8s-monitoring/sli-rules.yaml
+#   helm install vmalert vm/victoria-metrics-alert -n monitoring -f k8s-monitoring/vmalert-values.yaml
+#
+# UI vmalert (активные алерты и правила):
+#   kubectl port-forward -n monitoring svc/vmalert-victoria-metrics-alert-server 8880:8880
+#   -> http://localhost:8880
+
+server:
+  datasource:
+    url: http://vm-single-victoria-metrics-single-server.monitoring.svc.cluster.local:8428
+
+  remoteWrite:
+    url: http://vm-single-victoria-metrics-single-server.monitoring.svc.cluster.local:8428
+
+  remoteRead:
+    url: http://vm-single-victoria-metrics-single-server.monitoring.svc.cluster.local:8428
+
+  # правила SLI/SLO из ConfigMap vmalert-sli-rules
+  extraArgs:
+    rule: /etc/vmalert/rules/*.yaml
+    # alertmanager не разворачиваем: алерты видны в UI vmalert (:8880), никуда не отправляются
+    notifier.blackhole: true
+
+  extraVolumes:
+    - name: sli-rules
+      configMap:
+        name: vmalert-sli-rules
+
+  extraVolumeMounts:
+    - name: sli-rules
+      mountPath: /etc/vmalert/rules
+
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 200m
+      memory: 128Mi

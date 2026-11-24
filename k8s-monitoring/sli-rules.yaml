@@ -1,0 +1,126 @@
+# Recording rules + алерты для SLI/SLO/SLA.
+# Правила считает vmalert и записывает обратно в vm-single -> метрики видны в vmui.
+#
+# Применение:
+#   kubectl apply -f k8s-monitoring/sli-rules.yaml
+#   helm install vmalert vm/victoria-metrics-alert -n monitoring -f k8s-monitoring/vmalert-values.yaml
+#
+# Цели (SLO, окно 30 дней; окна 5m/1h используются для демонстрации):
+#   SLI 1  доступность HTTP API (2xx среди запросов к /api/**)            >= 0.99
+#   SLI 2  доля запросов быстрее 500мс                                     >= 0.99
+#   SLI 3  успешность аутентификации (chess_logins result=success)         >= 0.95
+#   SLI 4  доступность инстанса по скрейпам vmagent (TBSLO, "хорошие" мин) >= 0.999
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: vmalert-sli-rules
+  namespace: monitoring
+data:
+  sli-rules.yaml: |
+    groups:
+      # ---------- SLI: отношение "хороших" наблюдений к общему числу ----------
+      - name: sli-ratios
+        interval: 30s
+        rules:
+          # SLI 1 (RBSLO): доля запросов к /api/** с кодом 2xx.
+          # Редиректы (3xx) в знаменатель не входят: отправка неаутентифицированного
+          # клиента на /login - не операция API.
+          - record: sli:http_availability_ratio:5m
+            expr: |
+              sum(rate(http_server_requests_seconds_count{application="HelloChess",uri=~"/api/.*",status=~"2.."}[5m]))
+              /
+              sum(rate(http_server_requests_seconds_count{application="HelloChess",uri=~"/api/.*",status=~"[2-5].."}[5m]))
+          - record: sli:http_availability_ratio:1h
+            expr: |
+              sum(rate(http_server_requests_seconds_count{application="HelloChess",uri=~"/api/.*",status=~"2.."}[1h]))
+              /
+              sum(rate(http_server_requests_seconds_count{application="HelloChess",uri=~"/api/.*",status=~"[2-5].."}[1h]))
+
+          # SLI 2 (RBSLO): доля запросов к /api/** быстрее 500мс (гистограмма http_server_requests)
+          - record: sli:http_latency_ratio:5m
+            expr: |
+              sum(rate(http_server_requests_seconds_bucket{application="HelloChess",uri=~"/api/.*",le="0.5"}[5m]))
+              /
+              sum(rate(http_server_requests_seconds_count{application="HelloChess",uri=~"/api/.*"}[5m]))
+          - record: sli:http_latency_ratio:1h
+            expr: |
+              sum(rate(http_server_requests_seconds_bucket{application="HelloChess",uri=~"/api/.*",le="0.5"}[1h]))
+              /
+              sum(rate(http_server_requests_seconds_count{application="HelloChess",uri=~"/api/.*"}[1h]))
+
+          # SLI 3 (RBSLO, бизнес): успешность аутентификации
+          - record: sli:auth_success_ratio:5m
+            expr: |
+              sum(increase(chess_logins_total{application="HelloChess",result="success"}[5m]))
+              /
+              sum(increase(chess_logins_total{application="HelloChess"}[5m]))
+          - record: sli:auth_success_ratio:1h
+            expr: |
+              sum(increase(chess_logins_total{application="HelloChess",result="success"}[1h]))
+              /
+              sum(increase(chess_logins_total{application="HelloChess"}[1h]))
+
+          # SLI 4 (TBSLO): доля успешных скрейпов пода приложения ("хорошие" минуты)
+          - record: sli:instance_up_ratio:5m
+            expr: avg_over_time(up{pod=~"hellochess-app-.*"}[5m])
+          - record: sli:instance_up_ratio:1h
+            expr: avg_over_time(up{pod=~"hellochess-app-.*"}[1h])
+
+      # ---------- Error budget: скорость выгорания ----------
+      # burn = (1 - SLI) / (1 - SLO); 1.0 = бюджет расходуется ровно по плану,
+      # >14.4 при окне 5м - "быстрое" выгорание (стандартный порог Google SRE)
+      - name: slo-error-budget
+        interval: 30s
+        rules:
+          - record: sli:error_budget_burn:http_availability:5m
+            expr: (1 - sli:http_availability_ratio:5m) / 0.01
+          - record: sli:error_budget_burn:http_latency:5m
+            expr: (1 - sli:http_latency_ratio:5m) / 0.01
+          - record: sli:error_budget_burn:auth_success:5m
+            expr: (1 - sli:auth_success_ratio:5m) / 0.05
+          - record: sli:error_budget_burn:instance_up:5m
+            expr: (1 - sli:instance_up_ratio:5m) / 0.001
+
+      # ---------- Алерты на нарушения SLO ----------
+      - name: slo-alerts
+        interval: 30s
+        rules:
+          - alert: SLOHTTPAvailabilityViolation
+            expr: sli:http_availability_ratio:1h < 0.99
+            for: 10m
+            labels:
+              severity: warning
+            annotations:
+              summary: "SLO нарушен: доступность HTTP API за 1ч ниже 99%"
+          - alert: SLOLatencyViolation
+            expr: sli:http_latency_ratio:1h < 0.99
+            for: 10m
+            labels:
+              severity: warning
+            annotations:
+              summary: "SLO нарушен: доля запросов быстрее 500мс за 1ч ниже 99%"
+          - alert: SLOAuthSuccessViolation
+            expr: sli:auth_success_ratio:1h < 0.95
+            for: 10m
+            labels:
+              severity: warning
+            annotations:
+              summary: "SLO нарушен: успешность аутентификации за 1ч ниже 95%"
+          - alert: SLOUptimeViolation
+            expr: sli:instance_up_ratio:1h < 0.999
+            for: 10m
+            labels:
+              severity: warning
+            annotations:
+              summary: "SLO нарушен: доступность инстанса за 1ч ниже 99.9% (TBSLO)"
+          - alert: SLOBurnRateFast
+            expr: |
+              sli:error_budget_burn:http_availability:5m > 14.4
+              or sli:error_budget_burn:http_latency:5m > 14.4
+              or sli:error_budget_burn:auth_success:5m > 14.4
+              or sli:error_budget_burn:instance_up:5m > 14.4
+            for: 2m
+            labels:
+              severity: critical
+            annotations:
+              summary: "Быстрое выгорание error budget (burn rate > 14.4 за 5м)"

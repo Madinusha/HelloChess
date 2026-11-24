@@ -18,7 +18,7 @@ spec:
     spec:
       containers:
         - name: app
-          image: hellochess:1.0.5
+          image: hellochess:1.0.6
           imagePullPolicy: Never
           ports:
             - containerPort: 8080
@@ -32,17 +32,21 @@ spec:
           env:
             - name: SERVER_PORT
               value: "8080"
+          startupProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: 8081
+            periodSeconds: 5
+            failureThreshold: 36   # до 3 минут на холодный старт Spring (Hibernate/JPA)
           readinessProbe:
             httpGet:
               path: /actuator/health/readiness
               port: 8081
-            initialDelaySeconds: 15
             periodSeconds: 5
           livenessProbe:
             httpGet:
               path: /actuator/health/liveness
               port: 8081
-            initialDelaySeconds: 30
             periodSeconds: 10
 ---
 apiVersion: v1
