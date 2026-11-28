@@ -1,9 +1,7 @@
-# Recording rules + алерты для SLI/SLO/SLA.
-# Правила считает vmalert и записывает обратно в vm-single -> метрики видны в vmui.
-#
-# Применение:
-#   kubectl apply -f k8s-monitoring/sli-rules.yaml
-#   helm install vmalert vm/victoria-metrics-alert -n monitoring -f k8s-monitoring/vmalert-values.yaml
+# Recording rules + алерты: SLI/SLO (группы sli-ratios, slo-error-budget, slo-alerts)
+# и алерты мониторинга сервиса/рантайма (service-alerts, runtime-alerts).
+# Правила считает vmalert; recording-результаты пишет в vm-single (видны в vmui),
+# алерты отправляет в Alertmanager.
 #
 # Цели (SLO, окно 30 дней; окна 5m/1h используются для демонстрации):
 #   SLI 1  доступность HTTP API (2xx среди запросов к /api/**)            >= 0.99
@@ -124,3 +122,61 @@ data:
               severity: critical
             annotations:
               summary: "Быстрое выгорание error budget (burn rate > 14.4 за 5м)"
+
+      # Пороги — доли, а не абсолютные числа: не зависят от трафика. Guard на минимум
+      # событий (>=10 попыток/запросов за окно) нужен, чтобы алерт не стрелял в тишину.
+      - name: service-alerts
+        interval: 30s
+        rules:
+          # Доля неуспешных логинов > 50% за 3м: брутфорс или сломанная форма входа
+          - alert: ChessLoginFailuresHigh
+            expr: |
+              (
+                sum(increase(chess_logins_total{application="HelloChess",result="failure"}[3m]))
+                / sum(increase(chess_logins_total{application="HelloChess"}[3m]))
+              ) > 0.5
+              and sum(increase(chess_logins_total{application="HelloChess"}[3m])) > 10
+            for: 1m
+            labels:
+              severity: critical
+            annotations:
+              summary: "Более 50% попыток входа неуспешны за 3м (брутфорс или сломан логин)"
+          # PostgreSQL недоступен: без БД приложение неработоспособно.
+          # pg_up == 0 — экспортер жив и видит отказ БД; absent(pg_up) — под БД
+          # целиком пропал из скрейпа (телеметрии нет = тоже считаем недоступностью)
+          - alert: PostgresDown
+            expr: pg_up == 0 or absent(pg_up)
+            for: 1m
+            labels:
+              severity: critical
+            annotations:
+              summary: "PostgreSQL недоступен (pg_up == 0 или нет данных от экспортера)"
+
+      # ---------- Алерты на метрики рантайма/фреймворка (actuator) ----------
+      - name: runtime-alerts
+        interval: 30s
+        rules:
+          # p95 задержки /api/** выше 500мс: деградация ответов
+          - alert: SlowApiResponsesP95
+            expr: |
+              histogram_quantile(0.95,
+                sum(rate(http_server_requests_seconds_bucket{application="HelloChess",uri=~"/api/.*"}[3m])) by (le)
+              ) > 0.5
+            for: 1m
+            labels:
+              severity: warning
+            annotations:
+              summary: "p95 задержки API выше 500мс (окно 3м)"
+          # Доля 5xx среди запросов к /api/** выше 5%: серверные ошибки
+          - alert: HighHttp5xxRate
+            expr: |
+              (
+                sum(rate(http_server_requests_seconds_count{application="HelloChess",uri=~"/api/.*",status=~"5.."}[3m]))
+                / sum(rate(http_server_requests_seconds_count{application="HelloChess",uri=~"/api/.*",status=~"[2-5].."}[3m]))
+              ) > 0.05
+              and sum(rate(http_server_requests_seconds_count{application="HelloChess",uri=~"/api/.*",status=~"[2-5].."}[3m])) > 0.1
+            for: 1m
+            labels:
+              severity: warning
+            annotations:
+              summary: "Доля 5xx ответов API выше 5% за 3м"

@@ -1,0 +1,48 @@
+# Alertmanager: приём алертов от vmalert и отправка уведомлений на почту (Яндекс SMTP).
+#
+# Установка (репо prometheus-community — VictoriaMetrics не поставляет отдельный чарт
+# alertmanager, vmalert совместим с ним по протоколу уведомлений):
+#   helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+#
+# Секреты (SMTP-логин и пароль приложения) — в ЛОКАЛЬНОМ файле
+# k8s-monitoring/alertmanager-values-local.yaml, он в .gitignore и в репо не попадает.
+# Установка/обновление с двумя values-файлами (локальный переопределяет плейсхолдеры):
+#   helm install am prometheus-community/alertmanager -n monitoring \
+#     -f k8s-monitoring/alertmanager-values.yaml -f k8s-monitoring/alertmanager-values-local.yaml
+#
+# UI Alertmanager (группы firing-алертов):
+#   kubectl port-forward -n monitoring svc/am-alertmanager 9093:9093
+#   -> http://localhost:9093
+#
+# SMTP: Яндекс, порт 587 STARTTLS (smtp_require_tls: true). smtp_from должен совпадать
+# с ящиком авторизации — иначе Яндекс отклоняет письмо. Пароль — «пароль приложения»
+# (Яндекс ID -> Безопасность -> Пароли приложений), НЕ обычный пароль ящика.
+
+config:
+  global:
+    smtp_smarthost: smtp.yandex.ru:587
+    smtp_from: CHANGE_ME_EMAIL
+    smtp_auth_username: CHANGE_ME_EMAIL
+    smtp_auth_password: CHANGE_ME_APP_PASSWORD
+    smtp_require_tls: true
+
+  route:
+    receiver: email
+    group_by: ['alertname']
+    group_wait: 30s      # ждём ещё алерты в группу (для демо коротко)
+    group_interval: 5m
+    repeat_interval: 1h  # повторное уведомление (для демо час)
+
+  receivers:
+    - name: email
+      email_configs:
+        - to: CHANGE_ME_EMAIL
+          send_resolved: true   # присылать и "Resolved", не только "Firing"
+
+resources:
+  requests:
+    cpu: 20m
+    memory: 32Mi
+  limits:
+    cpu: 100m
+    memory: 128Mi

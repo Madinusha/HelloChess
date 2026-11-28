@@ -23,8 +23,8 @@ server:
   # правила SLI/SLO из ConfigMap vmalert-sli-rules
   extraArgs:
     rule: /etc/vmalert/rules/*.yaml
-    # alertmanager не разворачиваем: алерты видны в UI vmalert (:8880), никуда не отправляются
-    notifier.blackhole: true
+    # алерты уходят в Alertmanager, он рассылает уведомления на почту
+    notifier.url: http://am-alertmanager.monitoring.svc.cluster.local:9093
 
   extraVolumes:
     - name: sli-rules

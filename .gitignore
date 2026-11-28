@@ -33,3 +33,6 @@ build/
 .vscode/
 
 /.env
+
+### локальные секреты мониторинга ###
+k8s-monitoring/alertmanager-values-local.yaml
